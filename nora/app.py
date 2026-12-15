@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse
 
 from .agent import Agent
 from .config import Config
@@ -34,6 +35,11 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="NORA Stellar Agent", version="1.0.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+@app.get("/")
+def dashboard() -> FileResponse:
+    return FileResponse(os.path.join(os.path.dirname(__file__), "dashboard.html"), media_type="text/html")
 
 
 @app.get("/health")
@@ -72,6 +78,10 @@ def summary() -> dict:
         "daily_quote_spend": status.get("daily_quote_spend"),
         "pending_transaction_count": status.get("pending_transaction_count"),
         "walk_forward_evaluation": status.get("walk_forward_evaluation"),
+        "recent_events": [
+            {key: row.get(key) for key in ("created_at", "kind")}
+            for row in status.get("recent_events", [])[:12]
+        ],
         "recent_decisions": [
             {key: row.get(key) for key in ("created_at", "regime", "strategy_id", "action", "reason", "risk_result")}
             for row in status.get("recent_decisions", [])[:10]
