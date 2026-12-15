@@ -71,6 +71,8 @@ def summary() -> dict:
     market = status.get("last_market") or {}
     return {
         "service": "NORA", "mode": config.readiness()["mode"],
+        "market_scope": f"XLM/{config.quote_code}" if config.quote_code else "unconfigured",
+        "multi_asset_discovery": False,
         "last_cycle_at": agent.last_cycle_at,
         "market": {key: market.get(key) for key in ("mid", "spread_bps", "ledger", "observed_at", "market_state")},
         "decision": {key: signal.get(key) for key in ("action", "strategy_id", "reason", "heuristic_score")},
