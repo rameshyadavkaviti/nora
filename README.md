@@ -15,7 +15,7 @@ This repository started empty. The implementation is a production-oriented basel
 
 ## Railway
 
-Deploy this repository as a Railway service from GitHub. Railway detects the `Dockerfile`. Add a persistent volume mounted at `/data` so the SQLite ledger survives redeploys. The service listens on Railway's `PORT` and exposes `/health`, `/ready`, and `/status`. Set a random `STATUS_API_TOKEN` in Railway to access the private status endpoint with the `X-Status-Token` header; without it, `/status` is hidden.
+Deploy this repository as a Railway service from GitHub. Railway detects the `Dockerfile`. Add a persistent volume mounted at `/data` so the SQLite ledger survives redeploys. The entrypoint makes the mount directory writable, then runs the service as an unprivileged user. The service listens on Railway's `PORT` and exposes `/health`, `/ready`, and `/status`. Set a random `STATUS_API_TOKEN` in Railway to access the private status endpoint with the `X-Status-Token` header; without it, `/status` is hidden.
 
 Copy `.env.example` into Railway variables and review every value. Keep paper mode on initially. To permit live trades, change the three explicit live switches and add `STELLAR_SECRET_KEY` in Railway's secret variable editor. Never commit the secret or put it in a build argument.
 
