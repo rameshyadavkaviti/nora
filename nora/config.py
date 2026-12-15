@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
@@ -56,10 +57,14 @@ class Config:
             raise ValueError("HORIZON_URL must use HTTPS")
         quote_code = os.getenv("QUOTE_ASSET_CODE", "USDC").strip()
         quote_issuer = os.getenv("QUOTE_ASSET_ISSUER", "").strip()
-        if quote_code == "XLM":
-            raise ValueError("QUOTE_ASSET_CODE cannot be XLM; XLM is the base asset")
-        if quote_code and not (1 <= len(quote_code) <= 12):
-            raise ValueError("QUOTE_ASSET_CODE must be 1–12 characters")
+        if not quote_code or quote_code == "XLM":
+            raise ValueError("QUOTE_ASSET_CODE must name a credit asset; XLM is the base asset")
+        if not re.fullmatch(r"[A-Za-z0-9]{1,12}", quote_code):
+            raise ValueError("QUOTE_ASSET_CODE must be 1–12 alphanumeric characters")
+        if quote_issuer and not re.fullmatch(r"G[A-Z2-7]{55}", quote_issuer):
+            raise ValueError("QUOTE_ASSET_ISSUER must be a Stellar account public key beginning with G")
+        if os.getenv("BAR_RESOLUTION_MS", "3600000") != "3600000":
+            raise ValueError("BAR_RESOLUTION_MS must remain 3600000 (hourly candles)")
 
         cfg = cls(
             network=network, horizon_url=horizon_url, quote_code=quote_code, quote_issuer=quote_issuer,
