@@ -45,6 +45,8 @@ class Config:
     max_book_request_seconds: int
     max_ask_depth_share: Decimal
     cooldown_minutes: int
+    shadow_horizon_hours: int
+    adaptive_min_samples: int
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -82,6 +84,8 @@ class Config:
             max_book_request_seconds=int(os.getenv("MAX_BOOK_REQUEST_SECONDS", "30")),
             max_ask_depth_share=_decimal("MAX_ASK_DEPTH_SHARE", "0.10"),
             cooldown_minutes=int(os.getenv("COOLDOWN_MINUTES", "240")),
+            shadow_horizon_hours=int(os.getenv("SHADOW_HORIZON_HOURS", "6")),
+            adaptive_min_samples=int(os.getenv("ADAPTIVE_MIN_SAMPLES", "30")),
         )
         if min(cfg.poll_seconds, cfg.bar_resolution_ms, cfg.max_book_request_seconds) <= 0:
             raise ValueError("poll interval, bar resolution, and request time limit must be positive")
@@ -93,6 +97,8 @@ class Config:
             raise ValueError("MAX_ASK_DEPTH_SHARE must be in (0, 1]")
         if cfg.max_spread_bps < 0 or not (0 <= cfg.max_slippage_bps < 10000):
             raise ValueError("spread/slippage limits are invalid")
+        if cfg.cooldown_minutes < 0 or cfg.shadow_horizon_hours <= 0 or cfg.adaptive_min_samples < 10:
+            raise ValueError("cooldown, shadow horizon, or adaptive evidence threshold is invalid")
         return cfg
 
     @property

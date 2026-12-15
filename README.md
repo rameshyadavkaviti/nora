@@ -1,53 +1,69 @@
 # NORA — Stellar XLM Accumulation Agent
 
-NORA is a small, auditable quantitative agent for accumulating XLM through Stellar's native market. It reads the configured XLM/quote order book and hourly trade aggregates, applies a deterministic trend-and-pullback entry rule, enforces trade and daily spend limits, and submits a bounded strict-send payment when live trading is explicitly enabled.
+NORA is an auditable, risk-supervised trading agent for Stellar's native XLM markets. It combines market-state estimation, versioned strategy candidates, evidence-gated strategy selection, hard risk supervision, bounded Stellar execution, persistent decision memory, reconciliation, and chronological evaluation.
 
-This repository started empty. The implementation is a production-oriented baseline, not evidence that the strategy has an edge. It does not claim to maximize returns, and it has no backtest results. Run paper mode first and evaluate live fills before considering any scale-up.
+The system's objective is to improve long-term XLM accumulation after execution costs. This objective is not a promise of profit. The included strategy rules are hypotheses; empirical evaluation is required before treating them as useful.
 
-## Safety and strategy
+## Architecture
 
-- Paper mode is the default. Live trading requires both `PAPER_TRADING=false` and `LIVE_TRADING=true`, a valid Stellar secret, a configured quote asset issuer, and explicit acknowledgement with `LIVE_TRADING_ACK=I_UNDERSTAND_MAINNET_TRADES`.
-- Mainnet is the default network. Use a dedicated Stellar account, fund only the intended quote budget plus a small XLM fee/reserve balance, and do not reuse a wallet containing unrelated assets.
-- NORA only buys XLM with the configured quote asset. It never sells XLM, withdraws, changes trustlines, or moves funds to another account. This favors accumulation and limits signing authority, but it does not protect the value of XLM inventory during a drawdown.
-- The signal is an unvalidated hypothesis: price above its 50-hour simple moving average, hourly RSI(14) between 28 and 45, and positive 6-hour momentum. The book must be fresh, the spread narrow enough, and displayed ask depth sufficient. One-hour aggregates are sampled from Horizon and can be incomplete or delayed.
-- Orders use Stellar strict-send path payments with a minimum acceptable XLM amount derived from the observed ask and configured slippage cap. The ledger may still reject a transaction or the route may not fill.
-- Signals are rules, not an AI forecast. No historical performance, profitability, or optimal sizing is asserted.
+Each cycle follows one traceable path:
 
-## Railway
+1. Read the configured Stellar Classic order book, trade aggregates, and (in live mode) account balances.
+2. Validate freshness and construct a market state: uptrend, downtrend, range/transition, high volatility, or unknown.
+3. Generate candidates from a versioned trend-pullback baseline and momentum-continuation hypothesis.
+4. Select using matured shadow outcomes only after `ADAPTIVE_MIN_SAMPLES` observations. Until then, retain the baseline. Updates rank policies; they cannot change risk limits.
+5. Apply an independent risk supervisor for unresolved transactions, data quality, cooldown, spread, request latency, balance reserve, per-trade/daily caps, ask depth, slippage, and amount precision.
+6. Either record a modeled paper fill or submit a self-destination strict-send payment. The signing key is never returned by APIs or included in logs.
+7. Reconcile uncertain submissions against Horizon payments. An ambiguous outcome remains a trading halt; NORA does not retry blindly.
+8. Persist the decision, inputs, strategy/risk versions, candidate outcomes, events, and walk-forward evaluation in SQLite.
 
-Deploy this repository as a Railway service from GitHub. Railway detects the `Dockerfile`. Add a persistent volume mounted at `/data` so the SQLite ledger survives redeploys. The entrypoint makes the mount directory writable, then runs the service as an unprivileged user. The service listens on Railway's `PORT` and exposes `/health`, `/ready`, and `/status`. Set a random `STATUS_API_TOKEN` in Railway to access the private status endpoint with the `X-Status-Token` header; without it, `/status` is hidden.
+Persistent data is required for continuity and adaptation. Mount a Railway volume at `/data`.
 
-Copy `.env.example` into Railway variables and review every value. Keep paper mode on initially. To permit live trades, change the three explicit live switches and add `STELLAR_SECRET_KEY` in Railway's secret variable editor. Never commit the secret or put it in a build argument.
+## What adaptation means
 
-Required for market data: `QUOTE_ASSET_CODE`, `QUOTE_ASSET_ISSUER`.
+NORA records candidate entries once per completed candle. After the configured forward horizon is observable, it marks outcomes against later hourly bars after a conservative cost allowance. It estimates sample count, mean net return, win rate, and a lower-confidence-bound score. A non-baseline strategy is considered only after the minimum sample count and must beat the baseline score. Missing or immature evidence cannot promote a strategy.
 
-Required for live trading: the market data settings, `STELLAR_SECRET_KEY`, `PAPER_TRADING=false`, `LIVE_TRADING=true`, and `LIVE_TRADING_ACK=I_UNDERSTAND_MAINNET_TRADES`.
+This is bounded strategy selection, not automatic model training. The displayed heuristic score is not a calibrated probability. The walk-forward evaluator uses chronological holdout data and next-bar entries; its price-bar cost model is a proxy, not a guarantee of Stellar fill prices. Results are exploratory until confirmed against reconciled live fills.
 
-## Configuration
+## Safety and execution
 
-See [.env.example](.env.example). Important risk settings:
+- Paper mode is the default: `PAPER_TRADING=true`, `LIVE_TRADING=false`.
+- Live mode requires `PAPER_TRADING=false`, `LIVE_TRADING=true`, a valid `STELLAR_SECRET_KEY`, the configured quote-asset issuer, and `LIVE_TRADING_ACK=I_UNDERSTAND_MAINNET_TRADES`.
+- Live execution is restricted to Stellar Public Network and the configured pair. NORA only buys XLM with the quote asset. It does not sell, withdraw, change trustlines, or send funds to another account.
+- Keep the quote asset identity exact: code **and** issuer. Verify issuer controls and redemption independently.
+- Never commit the secret or place it in a build argument. Set it in Railway's secret variable editor.
+- Existing default caps are `MAX_QUOTE_PER_TRADE=10`, `MAX_DAILY_QUOTE_SPEND=30`, and `MIN_QUOTE_RESERVE=5` in quote-asset units. These are hard limits, not recommended personal allocations.
+- A pending or uncertain transaction blocks further entries until uniquely reconciled.
 
-- `MAX_QUOTE_PER_TRADE`: maximum quote balance sent in one order.
-- `MAX_DAILY_QUOTE_SPEND`: cap on successfully submitted quote spend per UTC day.
-- `MIN_QUOTE_RESERVE`: quote balance preserved for manual control.
-- `MAX_SPREAD_BPS`, `MAX_SLIPPAGE_BPS`: market quality and execution bounds.
-- `COOLDOWN_MINUTES`: minimum interval between trade attempts.
-- `MAX_BOOK_REQUEST_SECONDS`: reject slow market-data responses.
+## Railway deployment
 
-The bot cannot infer whether the quote asset is safe or redeemable. Verify its issuer and authorization controls yourself. Stellar assets are identified by both code and issuer.
+Railway builds the included Dockerfile. Configure the service to use the repository's `main` branch, listen on Railway's `PORT`, and mount a persistent volume at `/data`. Configure `QUOTE_ASSET_CODE` and `QUOTE_ASSET_ISSUER` for the intended market. Set `STATUS_API_TOKEN` to a strong random value for private diagnostics.
 
-## Operations
+Endpoints:
 
-- `GET /health`: process health.
-- `GET /ready`: configuration and market-data readiness (does not reveal secret material).
-- `GET /status`: current operational state, balances when available, last market snapshot, signal and recent outcomes.
-- Stop trading by setting `LIVE_TRADING=false` or `PAPER_TRADING=true` in Railway.
-- A persistent volume is strongly recommended; without it, cooldown, daily spend accounting, and candle history reset on redeploy.
+- `GET /health` — process health and last cycle time.
+- `GET /ready` — configuration, recent cycle freshness, and unresolved-transaction gate.
+- `GET /summary` — public, reduced operational and market summary; excludes account balances and transaction details.
+- `GET /status` — private detailed status; requires `X-Status-Token` matching `STATUS_API_TOKEN`.
 
-## Known limitations before increasing capital
+Set paper mode before building or testing. Live mode must only be enabled after validation and with explicit operator authorization. Setting `LIVE_TRADING=false` or `PAPER_TRADING=true` stops new trade submissions after the service restarts with that configuration.
 
-This first version has no out-of-sample backtest, durable external alerting, independent price oracle, automatic sell/stop logic, or multi-venue routing. Horizon is used because the Stellar Classic order book and submission endpoints are available there; confirm current service lifecycle and provider limits for the chosen Horizon host. The bot fails closed when it cannot read the account, market, or configuration.
+## Evaluation
 
-## Development
+Run the local test suite with:
 
-Python 3.12 is used in the container. Run locally with `pip install -r requirements.txt` then `uvicorn nora.app:app --host 0.0.0.0 --port 8000`. Configure `.env` values in your shell; the application does not load secret files automatically.
+```powershell
+python -m unittest discover -s tests -v
+```
+
+Run chronological evaluation against bars already stored in the configured SQLite database with:
+
+```powershell
+python -m nora.cli
+```
+
+The report includes trade count, cumulative and mean net return, win rate, drawdown, assumed costs, warmup length, and test-period start. Always compare against passive XLM and quote-asset benchmarks before making performance claims.
+
+## Known limitations
+
+NORA uses one Horizon market-data source and the Stellar Classic order book. Its strategies are intentionally simple and not proven profitable. The backtest does not model exact path-payment routes, order-book queue position, partial fills, or changing liquidity. NORA only buys XLM and therefore does not manage drawdowns by selling. External news research, multi-venue routing, and automatic risk-limit changes are not part of this implementation.
